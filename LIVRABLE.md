@@ -29,3 +29,39 @@
   - `bash scripts/verifier-sauvegardes.sh config/services-production.txt journaux/nuit.tsv production journaux/restaurations-absentes.tsv` → Verdict : `STOP : 2/3 sauvegardes OK (production)` (aucune preuve pour `INS-20261209-001`, le fichier ne contient que `INS-20261208-001`) · Code de sortie : `1`
   - `bash scripts/verifier-sauvegardes.sh config/services-production.txt journaux/nuit.tsv production journaux/restaurations-echec.tsv` → Verdict : `STOP : 2/3 sauvegardes OK (production)` (restauration en `ECHEC` à `03:06` sur `INS-20261209-001`) · Code de sortie : `1`
 - Décision GO ou STOP et preuve éventuellement manquante : **GO** — les trois services attendus (`portail`, `connexion`, `inscriptions`) sont bien sauvegardés en `OK`, et sur le journal de restauration valide (`restaurations-ok.tsv`), l'essai de restauration d'`inscriptions` est bien `OK` pour l'identifiant exact `INS-20261209-001` (aucune preuve ne manque).
+
+
+## Partie 2 · Reprise sur incident avant 12 h 40
+
+### Q4 · Première hypothèse et reproduction du ticket
+
+- Hypothèse vérifiée en premier : En lisant le rapport de l'équipe de garde (qui indique `GO` en `production` pour `INS-20261209-001` alors qu'aucune preuve de restauration réussie n'est trouvée en production), mon hypothèse était que l'équipe s'était basée sur un essai réussi dans un autre environnement (comme la `recette`) plutôt qu'en `production`, ou que l'essai en `production` avait échoué. Pour le vérifier, j'ai lu `journaux/restaurations-ticket.tsv` et rejoué la commande du matin sur `production`.
+- Résultat obtenu en rejouant le ticket sur la version du matin (`db73a04`) : La commande `bash scripts/verifier-sauvegardes.sh config/services-production.txt journaux/nuit.tsv production journaux/restaurations-ticket.tsv` affiche `inscriptions : STOP - sauvegarde OK (01:15, id=INS-20261209-001) mais restauration ECHEC (03:00)` puis `STOP : 2/3 sauvegardes OK (production)` avec le code de sortie `1`. Dans `restaurations-ticket.tsv`, la ligne `03:00	production	inscriptions	INS-20261209-001	ECHEC` justifie le `STOP` en production, alors que la ligne `03:25	recette	inscriptions	INS-20261209-001	OK` concerne uniquement `recette`.
+
+### Q5 · Reprise depuis le commit du matin et changements réalisés
+
+- Commit du matin repris : `db73a04` (branche `livraison-matin`, utilisée pour créer la branche `incident`).
+- Changements effectués dans le contrôle :
+  - Vérification du filtrage d'environnement dans `scripts/verifier-sauvegardes.sh` (`$2 == environnement`) pour garantir que seule une preuve en `production` est retenue, avec ajout d'un test prouvant que la preuve `OK` de `recette` est bien ignorée.
+  - Création de la fonction `afficher_rapport_decision` dans un fichier séparé (`scripts/rapport-decision.sh`) recevant les 4 valeurs (`verdict`, `environnement`, `identifiant`, `raison`), et test direct de cette fonction dans `tests/test-rapport.sh` sur un exemple `GO` et un exemple `STOP`.
+  - Appel de `afficher_rapport_decision` depuis `scripts/verifier-sauvegardes.sh` pour afficher l'environnement et l'identifiant retenu (ou manquant), et ajout des tests sur `restaurations-ticket.tsv` et `restaurations-temoin.tsv` dans `tests/test-controle.sh`.
+- SHA des commits de reprise sur `incident` :
+  - `b4f33b1` : ajout des journaux `restaurations-ticket.tsv` et `restaurations-temoin.tsv`
+  - `dcabb20` : création de `scripts/rapport-decision.sh` et de son test direct `tests/test-rapport.sh`
+  - `037c39a` : appel du rapport dans `scripts/verifier-sauvegardes.sh` et ajout des tests ticket et témoin dans `tests/test-controle.sh`
+
+### Q6 · Résultats finaux et décision pour l’équipe de garde
+
+- Résultats obtenus sur le ticket et le témoin sain :
+  - `bash scripts/verifier-sauvegardes.sh config/services-production.txt journaux/nuit.tsv production journaux/restaurations-ticket.tsv` → Verdict : `STOP : 2/3 sauvegardes OK (production)` et `Decision : STOP | Environnement : production | Identifiant : INS-20261209-001 | Motif : preuve de restauration en ECHEC (03:00) en production pour INS-20261209-001` · Code de sortie : `1`
+  - `bash scripts/verifier-sauvegardes.sh config/services-production.txt journaux/nuit.tsv production journaux/restaurations-temoin.tsv` → Verdict : `GO : 3/3 sauvegardes OK (production)` et `Decision : GO | Environnement : production | Identifiant : INS-20261209-001 | Motif : preuve de restauration OK (03:00) retenue en production pour INS-20261209-001` · Code de sortie : `0`
+- Décision transmise à l’équipe de garde : **STOP — ne pas lancer la restauration d'`inscriptions` en production.** Bien que la sauvegarde `INS-20261209-001` soit valide, son essai de restauration en `production` a échoué à `03:00` (`ECHEC`) ; la preuve `OK` de `03:25` concerne uniquement l'environnement `recette` et ne garantit pas la restauration en production.
+
+## Vérification finale
+
+- [ok] Notre dépôt GitHub et ses branches s’ouvrent sans connexion.
+- [ok] LIVRABLE.md est sur main avec les deux parties et les six réponses.
+- [ok] Les SHA, la pull request et les résultats cités sont consultables.
+- [ok] La branche du matin pointe toujours sur le SHA figé à 11 h 50.
+- [ok] Le dépôt contient seulement des données fictives et des preuves du TP.
+- [ok] J’ai envoyé le lien avant 12 h 50 et conservé la référence du formulaire.
